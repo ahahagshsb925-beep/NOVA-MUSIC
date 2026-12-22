@@ -37,8 +37,8 @@ async def build_main_keyboard():
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="➕ أضف لمجموعة", url=group_url),
-                InlineKeyboardButton(text="➕ أضف لقناة", url=channel_url),
+                InlineKeyboardButton(text="➕ أضف لمجموعة", url=group_url, style="primary"),
+                InlineKeyboardButton(text="➕ أضف لقناة", url=channel_url, style="primary"),
             ],
             [
                 InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer"),
