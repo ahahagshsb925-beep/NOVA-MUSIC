@@ -271,8 +271,8 @@ async def dj_add(message: Message):
 
 @dp.message(Command("djremove"))
 async def dj_remove(message: Message):
-    if message.chat.type == "private" or not await is_admin(message):
-        await message.answer("⛔ هذا الأمر لمشرفي المجموعة فقط.")
+    if message.chat.type == "private":
+        await message.answer("ℹ️ استخدم هذا الأمر داخل المجموعة.")
         return
     if not message.reply_to_message:
         await message.answer("استخدم الأمر بالرد على رسالة العضو: /djremove")
