@@ -6,6 +6,10 @@ import time
 from pathlib import Path
 
 import yt_dlp
+from telethon import TelegramClient
+from telethon.sessions import StringSession
+from pytgcalls import PyTgCalls
+from pytgcalls.types import MediaStream
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
@@ -16,11 +20,16 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("nova-music")
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+API_ID = os.getenv("API_ID")
+API_HASH = os.getenv("API_HASH")
+SESSION_STRING = os.getenv("SESSION_STRING")
 if not BOT_TOKEN:
     raise RuntimeError("Missing BOT_TOKEN environment variable")
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
+voice_client = None
+voice_calls = None
 DB_PATH = Path(os.getenv("DB_PATH", "nova_music.db"))
 DB = sqlite3.connect(DB_PATH, check_same_thread=False)
 DB.execute("PRAGMA journal_mode=WAL")
@@ -294,7 +303,21 @@ async def text_handler(message: Message):
     await message.answer("🎧 للبحث اكتب /play اسم الأغنية\\nأرسل /help لعرض كل الأوامر.")
 
 async def main():
+    global voice_client, voice_calls
     logger.info("Starting NOVA MUSIC bot")
+    if API_ID and API_HASH and SESSION_STRING:
+        try:
+            voice_client = TelegramClient(StringSession(SESSION_STRING), int(API_ID), API_HASH)
+            await voice_client.start()
+            voice_calls = PyTgCalls(voice_client)
+            voice_calls.start()
+            logger.info("Telegram voice engine started")
+        except Exception:
+            logger.exception("Could not start voice engine")
+            voice_client = None
+            voice_calls = None
+    else:
+        logger.warning("Voice engine disabled: API_ID, API_HASH and SESSION_STRING are required")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
