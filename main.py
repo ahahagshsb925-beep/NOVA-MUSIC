@@ -94,14 +94,46 @@ def search_youtube(query):
         "default_search": "ytsearch6",
         "ignoreerrors": True,
         "extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}},
+        "socket_timeout": 15,
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        data = ydl.extract_info("ytsearch6:" + query, download=False)
+    return data.get("entries", []) if data else []
+
+def search_soundcloud(query):
+    options = {
+        "quiet": True, "no_warnings": True, "skip_download": True,
+        "noplaylist": True, "playlistend": 6,
         "socket_timeout": 20,
     }
     with yt_dlp.YoutubeDL(options) as ydl:
-        data = ydl.extract_info(query, download=False)
+        data = ydl.extract_info("scsearch6:" + query, download=False)
     return data.get("entries", []) if data else []
 
 async def search_tracks(query):
-    return await asyncio.to_thread(search_youtube, query)
+    def combined_search():
+        results = []
+        try:
+            results.extend(search_youtube(query) or [])
+        except Exception as exc:
+            logger.warning("YouTube search unavailable: %s", exc)
+        try:
+            # SoundCloud is a fallback source when YouTube blocks Railway's server.
+            results.extend(search_soundcloud(query) or [])
+        except Exception as exc:
+            logger.warning("SoundCloud search unavailable: %s", exc)
+        unique = []
+        seen = set()
+        for track in results:
+            if not track:
+                continue
+            url = track.get("webpage_url") or track.get("url")
+            if not url or not str(url).startswith("http") or url in seen:
+                continue
+            seen.add(url)
+            unique.append(track)
+        return unique[:12]
+    return await asyncio.to_thread(combined_search)
 
 def resolve_audio_url(webpage_url):
     options = {
