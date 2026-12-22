@@ -41,11 +41,8 @@ async def build_main_keyboard():
                 InlineKeyboardButton(text="➕ أضف لقناة", url=channel_url, style="primary"),
             ],
             [
-                InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer"),
-                InlineKeyboardButton(text="🔐 الأوامر الخاصة", callback_data="private"),
-            ],
-            [
-                InlineKeyboardButton(text="🤖 لتنصيب بوت مماثل", callback_data="install"),
+                InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer", style="success"),
+                InlineKeyboardButton(text="🔐 الأوامر الخاصة", callback_data="private", style="success"),
             ],
         ]
     )
