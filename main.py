@@ -90,7 +90,7 @@ def duration_text(seconds):
 def search_youtube(query):
     options = {
         "quiet": True, "no_warnings": True, "skip_download": True,
-        "extract_flat": "in_playlist", "playlistend": 6,
+        "noplaylist": True, "playlistend": 6,
         "default_search": "ytsearch6",
     }
     with yt_dlp.YoutubeDL(options) as ydl:
@@ -99,6 +99,15 @@ def search_youtube(query):
 
 async def search_tracks(query):
     return await asyncio.to_thread(search_youtube, query)
+
+def resolve_audio_url(webpage_url):
+    options = {
+        "quiet": True, "no_warnings": True, "format": "bestaudio/best",
+        "noplaylist": True,
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(webpage_url, download=False)
+    return info.get("url"), info.get("duration")
 
 def track_keyboard(chat_id, tracks):
     rows = []
@@ -219,12 +228,29 @@ async def pick_track(callback: CallbackQuery):
             (callback.from_user.id, title, url, duration),
         )
         DB.commit()
-        await callback.answer("انضافت للقائمة 🎵")
-        await callback.message.answer(
-            f"✅ <b>انضافت للقائمة</b>\\n🎵 {title}\\n⏱ {duration_text(duration)}\\n\\n"
-            "ℹ️ تشغيل الصوت داخل المكالمة رح يتفعّل بعد إعداد محرك المكالمات.",
-            parse_mode="HTML",
-        )
+        if not voice_calls:
+            await callback.answer("محرك المكالمات غير متصل. تأكد من SESSION_STRING وبيانات API.", show_alert=True)
+            return
+        await callback.answer("عم جهّز الأغنية للتشغيل 🎵")
+        try:
+            audio_url, actual_duration = await asyncio.to_thread(resolve_audio_url, url)
+            if not audio_url:
+                raise RuntimeError("YouTube did not return an audio stream")
+            await voice_calls.play(chat_id, MediaStream(audio_url))
+            if actual_duration:
+                DB.execute("UPDATE queue SET duration=? WHERE chat_id=? AND webpage_url=?", (actual_duration, chat_id, url))
+                DB.commit()
+                duration = actual_duration
+            await callback.message.answer(
+                f"▶️ <b>عم شغّل الأغنية داخل المكالمة</b>\\n🎵 {title}\\n⏱ {duration_text(duration)}",
+                parse_mode="HTML",
+            )
+        except Exception:
+            logger.exception("Voice playback failed")
+            await callback.message.answer(
+                "❌ ما قدرت شغّل الأغنية. تأكد إنو في مكالمة صوتية مفتوحة بالمجموعة، "
+                "وإن حساب الجلسة موجود بالمجموعة وعنده صلاحية الانضمام."
+            )
     except (ValueError, IndexError, KeyError):
         await callback.answer("انتهت صلاحية النتائج. ابحث من جديد.", show_alert=True)
     except Exception:
@@ -291,12 +317,53 @@ async def dj_remove(message: Message):
     DB.commit()
     await message.answer("✅ تم سحب صلاحية DJ.")
 
-@dp.message(Command("skip"))
 @dp.message(Command("pause"))
+async def pause_handler(message: Message):
+    if not voice_calls:
+        await message.answer("❌ محرك المكالمات غير متصل.")
+        return
+    try:
+        await voice_calls.pause(message.chat.id)
+        await message.answer("⏸️ تم إيقاف الموسيقى مؤقتاً.")
+    except Exception:
+        logger.exception("Pause failed")
+        await message.answer("❌ ما في تشغيل حالي لإيقافه مؤقتاً.")
+
 @dp.message(Command("resume"))
+async def resume_handler(message: Message):
+    if not voice_calls:
+        await message.answer("❌ محرك المكالمات غير متصل.")
+        return
+    try:
+        await voice_calls.resume(message.chat.id)
+        await message.answer("▶️ رجعنا تشغيل الموسيقى.")
+    except Exception:
+        logger.exception("Resume failed")
+        await message.answer("❌ ما في موسيقى متوقفة مؤقتاً.")
+
 @dp.message(Command("stop"))
-async def playback_placeholder(message: Message):
-    await message.answer("🎚️ أمر التحكم محفوظ، لكن مشغل المكالمات الصوتية لم يُربط بعد.")
+async def stop_handler(message: Message):
+    if not voice_calls:
+        await message.answer("❌ محرك المكالمات غير متصل.")
+        return
+    try:
+        await voice_calls.leave_call(message.chat.id)
+        await message.answer("⏹️ تم إيقاف الموسيقى والخروج من المكالمة.")
+    except Exception:
+        logger.exception("Stop failed")
+        await message.answer("❌ ما في تشغيل حالي لإيقافه.")
+
+@dp.message(Command("skip"))
+async def skip_handler(message: Message):
+    if not voice_calls:
+        await message.answer("❌ محرك المكالمات غير متصل.")
+        return
+    try:
+        await voice_calls.leave_call(message.chat.id)
+        await message.answer("⏭️ تم إيقاف المقطع الحالي. اختار أغنية جديدة بـ /play.")
+    except Exception:
+        logger.exception("Skip failed")
+        await message.answer("❌ ما في مقطع شغّال حالياً.")
 
 @dp.message(F.text)
 async def text_handler(message: Message):
