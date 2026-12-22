@@ -310,7 +310,7 @@ async def main():
             voice_client = TelegramClient(StringSession(SESSION_STRING), int(API_ID), API_HASH)
             await voice_client.start()
             voice_calls = PyTgCalls(voice_client)
-            voice_calls.start()
+            await voice_calls.start()
             logger.info("Telegram voice engine started")
         except Exception:
             logger.exception("Could not start voice engine")
