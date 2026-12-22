@@ -230,7 +230,7 @@ async def search_handler(message: Message):
     status = await message.answer("🔎 عم دورلك على الأغنية...")
     try:
         tracks = await search_tracks(query)
-        tracks = [t for t in tracks if t and (t.get("url") or t.get("webpage_url"))][:6]
+        tracks = [t for t in tracks if t and (t.get("url") or t.get("webpage_url"))][:12]
         if not tracks:
             await status.edit_text("ما لقيت نتائج. جرّب اسم أغنية تاني.")
             return
