@@ -92,6 +92,9 @@ def search_youtube(query):
         "quiet": True, "no_warnings": True, "skip_download": True,
         "noplaylist": True, "playlistend": 6,
         "default_search": "ytsearch6",
+        "ignoreerrors": True,
+        "extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}},
+        "socket_timeout": 20,
     }
     with yt_dlp.YoutubeDL(options) as ydl:
         data = ydl.extract_info(query, download=False)
@@ -104,6 +107,8 @@ def resolve_audio_url(webpage_url):
     options = {
         "quiet": True, "no_warnings": True, "format": "bestaudio/best",
         "noplaylist": True,
+        "extractor_args": {"youtube": {"player_client": ["tv", "web_safari"]}},
+        "socket_timeout": 20,
     }
     with yt_dlp.YoutubeDL(options) as ydl:
         info = ydl.extract_info(webpage_url, download=False)
