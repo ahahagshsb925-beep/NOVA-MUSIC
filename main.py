@@ -21,82 +21,82 @@ if not BOT_TOKEN:
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-main_keyboard = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(text="🎵 تشغيل", callback_data="play"),
-            InlineKeyboardButton(text="🔎 بحث", callback_data="search"),
-        ],
-        [
-            InlineKeyboardButton(text="📜 القائمة", callback_data="queue"),
-            InlineKeyboardButton(text="🎚️ التحكم", callback_data="controls"),
-        ],
-        [
-            InlineKeyboardButton(text="💜 المفضلة", callback_data="favorites"),
-            InlineKeyboardButton(text="👑 DJ", callback_data="dj"),
-        ],
-        [
-            InlineKeyboardButton(text="⚙️ الإعدادات", callback_data="settings"),
-            InlineKeyboardButton(text="ℹ️ المساعدة", callback_data="help"),
-        ],
-    ]
-)
-
 WELCOME = (
-    "🌌 أهلاً بك في NOVA MUSIC\n"
+    "🌌 <b>أهلاً بك في NOVA MUSIC</b>\n\n"
+    "🎧 موسيقاك… على مزاجك.\n"
     "━━━━━━━━━━━━━━━━━━\n"
-    "🎧 موسيقاك… على مزاجك.\n\n"
-    "اختر خدمة من لوحة التحكم:"
+    "🎵 شغّل الأغاني واستمتع بالموسيقى مع أصدقائك.\n"
+    "➕ أضف البوت إلى مجموعتك أو قناتك للبدء."
 )
 
-BUTTON_REPLIES = {
-    "play": "🎵 أرسل اسم الأغنية أو رابطها. محرك التشغيل الصوتي قيد التجهيز.",
-    "search": "🔎 أرسل اسم الأغنية التي تريد البحث عنها. البحث الموسيقي قيد التجهيز.",
-    "queue": "📜 قائمة الانتظار ستظهر هنا بعد تشغيل محرك الموسيقى.",
-    "controls": "🎚️ لوحة التحكم الصوتي قيد التجهيز.",
-    "favorites": "💜 نظام المفضلة قيد التجهيز.",
-    "dj": "👑 إدارة صلاحيات DJ قيد التجهيز.",
-    "settings": "⚙️ إعدادات NOVA MUSIC قيد التجهيز.",
-    "help": (
-        "💎 دليل NOVA MUSIC\n\n"
-        "🎵 تشغيل — طلب تشغيل أغنية\n"
-        "🔎 بحث — البحث عن أغنية\n"
-        "📜 القائمة — قائمة الانتظار\n"
-        "🎚️ التحكم — أدوات التحكم بالمشغل\n"
-        "💜 المفضلة — أغانيك المحفوظة\n"
-        "👑 DJ — صلاحيات وتحكم DJ\n\n"
-        "بعض خدمات الموسيقى قيد البناء حالياً."
-    ),
-}
+async def build_main_keyboard():
+    me = await bot.get_me()
+    username = me.username
+    group_url = f"https://t.me/{username}?startgroup=true"
+    channel_url = f"https://t.me/{username}?startchannel=true&admin=post_messages"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="➕ أضف لمجموعة", url=group_url),
+                InlineKeyboardButton(text="➕ أضف لقناة", url=channel_url),
+            ],
+            [
+                InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer"),
+                InlineKeyboardButton(text="🔐 الأوامر الخاصة", callback_data="private"),
+            ],
+            [
+                InlineKeyboardButton(text="🤖 لتنصيب بوت مماثل", callback_data="install"),
+            ],
+        ]
+    )
 
 @dp.message(CommandStart())
 async def start_handler(message: Message):
-    await message.answer(WELCOME, reply_markup=main_keyboard)
+    keyboard = await build_main_keyboard()
+    await message.answer(WELCOME, reply_markup=keyboard, parse_mode="HTML")
 
 @dp.message(Command("help"))
 async def help_handler(message: Message):
-    await message.answer(BUTTON_REPLIES["help"], reply_markup=main_keyboard)
+    await message.answer(
+        "💎 <b>أوامر NOVA MUSIC</b>\n\n"
+        "/start — القائمة الرئيسية\n"
+        "/play — تشغيل أغنية (قيد التجهيز)\n"
+        "/help — المساعدة\n"
+        "/ping — فحص حالة البوت",
+        parse_mode="HTML",
+    )
 
 @dp.message(Command("ping"))
 async def ping_handler(message: Message):
     await message.answer("🏓 NOVA MUSIC متصل ويعمل.")
 
-@dp.callback_query(F.data.in_(BUTTON_REPLIES.keys()))
-async def menu_callback(callback: CallbackQuery):
+@dp.callback_query(F.data == "developer")
+async def developer_handler(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.answer("👨‍💻 مطور NOVA MUSIC\nمعلومات التواصل مع المطور ستُضاف قريباً.")
+
+@dp.callback_query(F.data == "private")
+async def private_handler(callback: CallbackQuery):
     await callback.answer()
     await callback.message.answer(
-        BUTTON_REPLIES[callback.data],
-        reply_markup=main_keyboard,
+        "🔐 الأوامر الخاصة\n"
+        "ستتوفر هنا أوامر الإدارة وDJ بعد اكتمال نظام الصلاحيات."
+    )
+
+@dp.callback_query(F.data == "install")
+async def install_handler(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.answer(
+        "🤖 تنصيب بوت مماثل\n"
+        "خدمة إنشاء نسخة خاصة من NOVA MUSIC قيد التجهيز."
     )
 
 @dp.message(F.text)
 async def text_handler(message: Message):
-    text = (message.text or "").strip()
-    if text.startswith(("http://", "https://")):
-        reply = "🔗 وصلني الرابط. ربط مصادر الموسيقى قيد التجهيز."
-    else:
-        reply = "🎧 وصلني طلبك! اختر «🎵 تشغيل» من لوحة التحكم."
-    await message.answer(reply, reply_markup=main_keyboard)
+    await message.answer(
+        "🎧 لعرض القائمة الرئيسية أرسل /start\n"
+        "للمساعدة أرسل /help."
+    )
 
 async def main():
     logger.info("Starting NOVA MUSIC bot")
