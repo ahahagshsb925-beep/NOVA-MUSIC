@@ -1,14 +1,15 @@
 import asyncio
 import logging
 import os
+import sqlite3
+import time
+from pathlib import Path
 
+import yt_dlp
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
 from aiogram.types import (
-    Message,
-    CallbackQuery,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
+    Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -20,46 +21,122 @@ if not BOT_TOKEN:
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
+DB_PATH = Path(os.getenv("DB_PATH", "nova_music.db"))
+DB = sqlite3.connect(DB_PATH, check_same_thread=False)
+DB.execute("PRAGMA journal_mode=WAL")
+DB.executescript("""
+CREATE TABLE IF NOT EXISTS queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    webpage_url TEXT NOT NULL,
+    duration INTEGER,
+    requested_by INTEGER,
+    requester_name TEXT
+);
+CREATE TABLE IF NOT EXISTS favorites (
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    webpage_url TEXT NOT NULL,
+    duration INTEGER,
+    PRIMARY KEY(user_id, webpage_url)
+);
+CREATE TABLE IF NOT EXISTS djs (
+    chat_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    PRIMARY KEY(chat_id, user_id)
+);
+""")
+DB.commit()
 
 WELCOME = (
-    "🌌 <b>أهلاً بك في NOVA MUSIC</b>\n\n"
-    "🎧 موسيقاك… على مزاجك.\n"
-    "━━━━━━━━━━━━━━━━━━\n"
-    "🎵 شغّل الأغاني واستمتع بالموسيقى مع أصدقائك.\n"
+    "🌌 <b>أهلاً بك في NOVA MUSIC</b>\\n\\n"
+    "🎧 موسيقاك… على مزاجك.\\n"
+    "━━━━━━━━━━━━━━━━━━\\n"
+    "🎵 ابحث عن أغنيتك وأضفها إلى قائمة الانتظار.\\n"
     "➕ أضف البوت إلى مجموعتك أو قناتك للبدء."
 )
 
-async def build_main_keyboard():
-    me = await bot.get_me()
-    username = me.username
-    group_url = f"https://t.me/{username}?startgroup=true"
-    channel_url = f"https://t.me/{username}?startchannel=true&admin=post_messages"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="➕ أضف لمجموعة", url=group_url, style="primary"),
-                InlineKeyboardButton(text="➕ أضف لقناة", url=channel_url, style="primary"),
-            ],
-            [
-                InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer", style="success"),
-                InlineKeyboardButton(text="🔐 الأوامر الخاصة", callback_data="private", style="success"),
-            ],
-        ]
-    )
+search_cache = {}
+last_request = {}
+
+def main_keyboard(username):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="➕ أضف لمجموعة", url=f"https://t.me/{username}?startgroup=true", style="primary"),
+            InlineKeyboardButton(text="➕ أضف لقناة", url=f"https://t.me/{username}?startchannel=true&admin=post_messages", style="primary"),
+        ],
+        [
+            InlineKeyboardButton(text="👨‍💻 مطور البوت", callback_data="developer", style="success"),
+            InlineKeyboardButton(text="🔐 الأوامر الخاصة", callback_data="private", style="success"),
+        ],
+    ])
+
+def duration_text(seconds):
+    if not seconds:
+        return "غير معروف"
+    m, s = divmod(int(seconds), 60)
+    return f"{m}:{s:02d}"
+
+def search_youtube(query):
+    options = {
+        "quiet": True, "no_warnings": True, "skip_download": True,
+        "extract_flat": "in_playlist", "playlistend": 6,
+        "default_search": "ytsearch6",
+    }
+    with yt_dlp.YoutubeDL(options) as ydl:
+        data = ydl.extract_info(query, download=False)
+    return data.get("entries", []) if data else []
+
+async def search_tracks(query):
+    return await asyncio.to_thread(search_youtube, query)
+
+def track_keyboard(chat_id, tracks):
+    rows = []
+    for i, track in enumerate(tracks):
+        title = (track.get("title") or "مقطع بدون عنوان")[:48]
+        rows.append([InlineKeyboardButton(
+            text=f"🎵 {title}",
+            callback_data=f"pick:{chat_id}:{i}"
+        )])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+async def is_admin(message):
+    if not message.chat or message.chat.type == "private":
+        return True
+    member = await bot.get_chat_member(message.chat.id, message.from_user.id)
+    return member.status in ("creator", "administrator")
+
+async def is_dj(chat_id, user_id):
+    if user_id in (await bot.get_chat_administrators(chat_id) if False else []):
+        return True
+    row = DB.execute("SELECT 1 FROM djs WHERE chat_id=? AND user_id=?", (chat_id, user_id)).fetchone()
+    if row:
+        return True
+    try:
+        member = await bot.get_chat_member(chat_id, user_id)
+        return member.status in ("creator", "administrator")
+    except Exception:
+        return False
 
 @dp.message(CommandStart())
 async def start_handler(message: Message):
-    keyboard = await build_main_keyboard()
-    await message.answer(WELCOME, reply_markup=keyboard, parse_mode="HTML")
+    me = await bot.get_me()
+    await message.answer(WELCOME, reply_markup=main_keyboard(me.username), parse_mode="HTML")
 
 @dp.message(Command("help"))
 async def help_handler(message: Message):
     await message.answer(
-        "💎 <b>أوامر NOVA MUSIC</b>\n\n"
-        "/start — القائمة الرئيسية\n"
-        "/play — تشغيل أغنية (قيد التجهيز)\n"
-        "/help — المساعدة\n"
-        "/ping — فحص حالة البوت",
+        "💎 <b>دليل NOVA MUSIC</b>\\n\\n"
+        "/play اسم الأغنية — البحث عن أغنية\\n"
+        "/search اسم الأغنية — عرض نتائج يوتيوب\\n"
+        "/queue — قائمة الانتظار\\n"
+        "/skip — تخطي (بعد ربط مشغل المكالمات)\\n"
+        "/fav — حفظ آخر أغنية اخترتها\\n"
+        "/favs — المفضلة\\n"
+        "/djadd — منح صلاحية DJ (رد على رسالة العضو)\\n"
+        "/djremove — سحب صلاحية DJ (رد على رسالة العضو)\\n"
+        "/ping — فحص البوت",
         parse_mode="HTML",
     )
 
@@ -70,30 +147,151 @@ async def ping_handler(message: Message):
 @dp.callback_query(F.data == "developer")
 async def developer_handler(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer("👨‍💻 مطور NOVA MUSIC\nمعلومات التواصل مع المطور ستُضاف قريباً.")
+    await callback.message.answer("👨‍💻 مطور NOVA MUSIC\\nمعلومات التواصل ستُضاف قريباً.")
 
 @dp.callback_query(F.data == "private")
 async def private_handler(callback: CallbackQuery):
     await callback.answer()
     await callback.message.answer(
-        "🔐 الأوامر الخاصة\n"
-        "ستتوفر هنا أوامر الإدارة وDJ بعد اكتمال نظام الصلاحيات."
+        "🔐 <b>أوامر الإدارة</b>\\n"
+        "/djadd و /djremove لإدارة صلاحيات DJ.\\n"
+        "صلاحيات الإدارة متاحة لمشرفي المجموعة فقط.",
+        parse_mode="HTML",
     )
 
-@dp.callback_query(F.data == "install")
-async def install_handler(callback: CallbackQuery):
-    await callback.answer()
-    await callback.message.answer(
-        "🤖 تنصيب بوت مماثل\n"
-        "خدمة إنشاء نسخة خاصة من NOVA MUSIC قيد التجهيز."
-    )
+@dp.message(Command("search"))
+@dp.message(Command("play"))
+async def search_handler(message: Message):
+    now = time.monotonic()
+    key = (message.chat.id, message.from_user.id)
+    if now - last_request.get(key, 0) < 2:
+        await message.answer("⏳ انتظر ثانيتين قبل طلب بحث جديد.")
+        return
+    last_request[key] = now
+    query = (message.text or "").partition(" ")[2].strip()
+    if not query:
+        await message.answer("🎵 اكتب اسم الأغنية بعد الأمر، مثال:\\n/play اسم الأغنية")
+        return
+    status = await message.answer("🔎 عم دورلك على الأغنية...")
+    try:
+        tracks = await search_tracks(query)
+        tracks = [t for t in tracks if t and (t.get("url") or t.get("webpage_url"))][:6]
+        if not tracks:
+            await status.edit_text("ما لقيت نتائج. جرّب اسم أغنية تاني.")
+            return
+        search_cache[message.chat.id] = tracks
+        await status.edit_text(
+            "🎧 <b>نتائج البحث</b>\\nاختار الأغنية لإضافتها إلى قائمة الانتظار:",
+            reply_markup=track_keyboard(message.chat.id, tracks),
+            parse_mode="HTML",
+        )
+    except Exception as exc:
+        logger.exception("YouTube search failed")
+        await status.edit_text("❌ تعذّر البحث حالياً. جرّب مرة تانية بعد قليل.")
+
+@dp.callback_query(F.data.startswith("pick:"))
+async def pick_track(callback: CallbackQuery):
+    try:
+        _, chat_id, index = callback.data.split(":")
+        chat_id, index = int(chat_id), int(index)
+        tracks = search_cache.get(chat_id, [])
+        track = tracks[index]
+        url = track.get("webpage_url") or track.get("url")
+        if url and not url.startswith("http"):
+            url = "https://www.youtube.com/watch?v=" + url
+        title = track.get("title") or "مقطع بدون عنوان"
+        duration = track.get("duration")
+        DB.execute(
+            "INSERT INTO queue(chat_id,title,webpage_url,duration,requested_by,requester_name) VALUES(?,?,?,?,?,?)",
+            (chat_id, title, url, duration, callback.from_user.id, callback.from_user.full_name),
+        )
+        DB.execute(
+            "INSERT OR IGNORE INTO favorites(user_id,title,webpage_url,duration) VALUES(?,?,?,?)",
+            (callback.from_user.id, title, url, duration),
+        )
+        DB.commit()
+        await callback.answer("انضافت للقائمة 🎵")
+        await callback.message.answer(
+            f"✅ <b>انضافت للقائمة</b>\\n🎵 {title}\\n⏱ {duration_text(duration)}\\n\\n"
+            "ℹ️ تشغيل الصوت داخل المكالمة رح يتفعّل بعد إعداد محرك المكالمات.",
+            parse_mode="HTML",
+        )
+    except (ValueError, IndexError, KeyError):
+        await callback.answer("انتهت صلاحية النتائج. ابحث من جديد.", show_alert=True)
+    except Exception:
+        logger.exception("Could not add track")
+        await callback.answer("صار خطأ، حاول مرة ثانية.", show_alert=True)
+
+@dp.message(Command("queue"))
+async def queue_handler(message: Message):
+    rows = DB.execute(
+        "SELECT title,duration,requester_name FROM queue WHERE chat_id=? ORDER BY id LIMIT 20",
+        (message.chat.id,),
+    ).fetchall()
+    if not rows:
+        await message.answer("📜 قائمة الانتظار فارغة حالياً.")
+        return
+    lines = [f"{i}. {title} — {duration_text(duration)} · {name or 'مستخدم'}" for i,(title,duration,name) in enumerate(rows,1)]
+    await message.answer("📜 <b>قائمة الانتظار</b>\\n" + "\\n".join(lines), parse_mode="HTML")
+
+@dp.message(Command("fav"))
+async def fav_handler(message: Message):
+    row = DB.execute(
+        "SELECT title,webpage_url,duration FROM queue WHERE chat_id=? ORDER BY id DESC LIMIT 1",
+        (message.chat.id,),
+    ).fetchone()
+    if not row:
+        await message.answer("ما في أغنية بالقائمة لتحفظها.")
+        return
+    DB.execute("INSERT OR IGNORE INTO favorites(user_id,title,webpage_url,duration) VALUES(?,?,?,?)", (message.from_user.id,*row))
+    DB.commit()
+    await message.answer("💜 انحفظت الأغنية بالمفضلة.")
+
+@dp.message(Command("favs"))
+async def favs_handler(message: Message):
+    rows = DB.execute("SELECT title,webpage_url,duration FROM favorites WHERE user_id=? ORDER BY rowid DESC LIMIT 20", (message.from_user.id,)).fetchall()
+    if not rows:
+        await message.answer("💜 المفضلة فارغة. استخدم /fav لحفظ أغنية من القائمة.")
+        return
+    lines = [f"{i}. <a href=\"{url}\">{title}</a> — {duration_text(duration)}" for i,(title,url,duration) in enumerate(rows,1)]
+    await message.answer("💜 <b>مفضلتك</b>\\n" + "\\n".join(lines), parse_mode="HTML", disable_web_page_preview=True)
+
+@dp.message(Command("djadd"))
+async def dj_add(message: Message):
+    if message.chat.type == "private" or not await is_admin(message):
+        await message.answer("⛔ هذا الأمر لمشرفي المجموعة فقط.")
+        return
+    if not message.reply_to_message:
+        await message.answer("استخدم الأمر بالرد على رسالة العضو: /djadd")
+        return
+    uid = message.reply_to_message.from_user.id
+    DB.execute("INSERT OR IGNORE INTO djs(chat_id,user_id) VALUES(?,?)", (message.chat.id,uid))
+    DB.commit()
+    await message.answer("👑 تم منح العضو صلاحية DJ.")
+
+@dp.message(Command("djremove"))
+async def dj_remove(message: Message):
+    if message.chat.type == "private" or not await is_admin(message):
+        await message.answer("⛔ هذا الأمر لمشرفي المجموعة فقط.")
+        return
+    if not message.reply_to_message:
+        await message.answer("استخدم الأمر بالرد على رسالة العضو: /djremove")
+        return
+    uid = message.reply_to_message.from_user.id
+    DB.execute("DELETE FROM djs WHERE chat_id=? AND user_id=?", (message.chat.id,uid))
+    DB.commit()
+    await message.answer("✅ تم سحب صلاحية DJ.")
+
+@dp.message(Command("skip"))
+@dp.message(Command("pause"))
+@dp.message(Command("resume"))
+@dp.message(Command("stop"))
+async def playback_placeholder(message: Message):
+    await message.answer("🎚️ أمر التحكم محفوظ، لكن مشغل المكالمات الصوتية لم يُربط بعد.")
 
 @dp.message(F.text)
 async def text_handler(message: Message):
-    await message.answer(
-        "🎧 لعرض القائمة الرئيسية أرسل /start\n"
-        "للمساعدة أرسل /help."
-    )
+    await message.answer("🎧 للبحث اكتب /play اسم الأغنية\\nأرسل /help لعرض كل الأوامر.")
 
 async def main():
     logger.info("Starting NOVA MUSIC bot")
