@@ -218,12 +218,49 @@ async def pick_track(callback: CallbackQuery):
         _, chat_id, index = callback.data.split(":")
         chat_id, index = int(chat_id), int(index)
         tracks = search_cache.get(chat_id, [])
-        track = tracks[index]
-        url = track.get("webpage_url") or track.get("url")
-        if url and not url.startswith("http"):
-            url = "https://www.youtube.com/watch?v=" + url
+        if not tracks or index >= len(tracks):
+            await callback.answer("انتهت صلاحية النتائج. ابحث من جديد.", show_alert=True)
+            return
+        if not voice_calls:
+            await callback.answer("محرك المكالمات غير متصل. تأكد من SESSION_STRING وبيانات API.", show_alert=True)
+            return
+
+        await callback.answer("عم جرّب أجهّز الأغنية 🎵")
+        # Try the selected result first, then the remaining search results.
+        # This automatically skips DRM-protected or unavailable YouTube videos.
+        candidates = [tracks[index]] + [t for i, t in enumerate(tracks) if i != index]
+        selected = None
+        audio_url = None
+        actual_duration = None
+        failures = []
+        for candidate in candidates:
+            webpage_url = candidate.get("webpage_url") or candidate.get("url")
+            if not webpage_url:
+                continue
+            if not webpage_url.startswith("http"):
+                webpage_url = "https://www.youtube.com/watch?v=" + webpage_url
+            try:
+                resolved_url, resolved_duration = await asyncio.to_thread(resolve_audio_url, webpage_url)
+                if resolved_url:
+                    selected = (candidate, webpage_url)
+                    audio_url = resolved_url
+                    actual_duration = resolved_duration
+                    break
+            except Exception as exc:
+                failures.append(str(exc)[:180])
+                logger.warning("Skipping unavailable YouTube result %s: %s", webpage_url, exc)
+
+        if not selected or not audio_url:
+            logger.error("No playable result found. Tried %s candidates. Last errors: %s", len(candidates), failures[-3:])
+            await callback.message.answer(
+                "❌ ما لقيت نسخة قابلة للتشغيل من النتائج. جرّب بحث باسم الأغنية مع كلمة Audio."
+            )
+            return
+
+        track, url = selected
         title = track.get("title") or "مقطع بدون عنوان"
-        duration = track.get("duration")
+        duration = actual_duration or track.get("duration")
+        await voice_calls.play(chat_id, MediaStream(audio_url))
         DB.execute(
             "INSERT INTO queue(chat_id,title,webpage_url,duration,requested_by,requester_name) VALUES(?,?,?,?,?,?)",
             (chat_id, title, url, duration, callback.from_user.id, callback.from_user.full_name),
@@ -233,34 +270,15 @@ async def pick_track(callback: CallbackQuery):
             (callback.from_user.id, title, url, duration),
         )
         DB.commit()
-        if not voice_calls:
-            await callback.answer("محرك المكالمات غير متصل. تأكد من SESSION_STRING وبيانات API.", show_alert=True)
-            return
-        await callback.answer("عم جهّز الأغنية للتشغيل 🎵")
-        try:
-            audio_url, actual_duration = await asyncio.to_thread(resolve_audio_url, url)
-            if not audio_url:
-                raise RuntimeError("YouTube did not return an audio stream")
-            await voice_calls.play(chat_id, MediaStream(audio_url))
-            if actual_duration:
-                DB.execute("UPDATE queue SET duration=? WHERE chat_id=? AND webpage_url=?", (actual_duration, chat_id, url))
-                DB.commit()
-                duration = actual_duration
-            await callback.message.answer(
-                f"▶️ <b>عم شغّل الأغنية داخل المكالمة</b>\\n🎵 {title}\\n⏱ {duration_text(duration)}",
-                parse_mode="HTML",
-            )
-        except Exception:
-            logger.exception("Voice playback failed")
-            await callback.message.answer(
-                "❌ ما قدرت شغّل الأغنية. تأكد إنو في مكالمة صوتية مفتوحة بالمجموعة، "
-                "وإن حساب الجلسة موجود بالمجموعة وعنده صلاحية الانضمام."
-            )
-    except (ValueError, IndexError, KeyError):
-        await callback.answer("انتهت صلاحية النتائج. ابحث من جديد.", show_alert=True)
+        await callback.message.answer(
+            f"▶️ <b>عم شغّل الأغنية داخل المكالمة</b>\\n🎵 {title}\\n⏱ {duration_text(duration)}",
+            parse_mode="HTML",
+        )
     except Exception:
-        logger.exception("Could not add track")
-        await callback.answer("صار خطأ، حاول مرة ثانية.", show_alert=True)
+        logger.exception("Voice playback failed")
+        await callback.message.answer(
+            "❌ تعذّر تشغيل الصوت. تأكد من وجود مكالمة صوتية مفتوحة وأن حساب الجلسة داخل المجموعة."
+        )
 
 @dp.message(Command("queue"))
 async def queue_handler(message: Message):
